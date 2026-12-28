@@ -338,12 +338,16 @@ function render(s) {
   $('apcard').hidden = !s.ap;
   $('protected').hidden = !s.adopted;
   document.querySelectorAll('[data-kind]').forEach(e => e.hidden = e.dataset.kind !== s.kind);
+  const stem = path => path.split(/[\\/]/).pop().replace(/\.patch$/i, '');
+  const ticked = new Set(s.patches.filter(p => p.on).map(p => stem(p.path)));
   $('patches').replaceChildren(...(s.patches.length ? s.patches.map(p => {
+    // A conflict matters only when the other patch is ticked.
+    const other = (p.note.match(/^Conflicts with (.+)$/) || [])[1];
+    const note = !other || (other.startsWith('several ') ? p.on : ticked.has(other)) ? p.note : '';
     const box = el('input', {type: 'checkbox', checked: p.on, value: p.path, disabled: s.adopted});
     box.onchange = () => { filterPatches(); send('save'); };
-    const file = p.path.split(/[\\/]/).pop();
-    return el('label', {className: 'patch' + (p.note ? ' broken' : ''), title: p.path}, box,
-      el('span', {}, file.replace(/\.patch$/i, ''), ...(p.note ? [el('small', {}, p.note)] : [])));
+    return el('label', {className: 'patch' + (note && (p.on || !other) ? ' broken' : ''), title: p.path}, box,
+      el('span', {}, stem(p.path), ...(note ? [el('small', {}, note)] : [])));
   }) : [el('div', {className: 'item'}, 'No patches listed.')]));
   filterPatches();
   $('packs').replaceChildren(...(s.packs.length ? s.packs.map(p => {

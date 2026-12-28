@@ -551,8 +551,13 @@ static void build() {
     SetEnvironmentVariableW(L"L_PATCHES", patches.c_str());
     SetEnvironmentVariableW(L"L_KEY", widen(sha1(base)).c_str());
     SetEnvironmentVariableW(L"L_PKEY", widen(sha1(key)).c_str());
-    startJob(L"Building " + p[L"name"] + L"...", [script]() -> JobResult {
+    startJob(L"Building " + p[L"name"] + L"...", [script, id = current, patches]() -> JobResult {
         DWORD code = bash(script);
+        if (code == 0) {  // what the game now holds: the ticks go back to this on the next start
+            Ini done = loadIni(presetFile(id));
+            done[L"built"] = patches;
+            saveIni(presetFile(id), done);
+        }
         if (code == 0) return {L"Build finished. Ready to play.", L"good"};
         return {code == 3 ? L"A patch did not apply; see the log."
               : code == 4 ? L"Close the game, then build again."
@@ -1418,6 +1423,8 @@ static void unpack() {
         bool changed = false;
         for (auto& [key, value] : p)
             for (size_t at; (at = value.find(was)) != wstring::npos; changed = true) value.replace(at, was.size(), now);
+        // Ticks that were never built are dropped: show what is really in the game.
+        if (p.count(L"built") && p[L"patches"] != p[L"built"]) p[L"patches"] = p[L"built"], changed = true;
         if (changed) saveIni(f, p);
     }
 }

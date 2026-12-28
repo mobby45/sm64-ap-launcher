@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://api.github.com; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+:root{color-scheme:dark;--bg:#0f0f10;--card:#1a1b1d;--text:#ececee;--muted:#9a9ea6;--line:#2d2f33;--accent:#1c74c9;--on:#16304a;--good:#4cc27a;--bad:#ff7b72}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px "Segoe UI",sans-serif;background:var(--bg);color:var(--text);height:100vh;display:flex;overflow:hidden;user-select:none}
+button{color:var(--text);font:inherit;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:7px 14px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:#53575e}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+input,select{color:var(--text);font:inherit;width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 10px;background:var(--card);user-select:text}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+aside{width:250px;background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:12px}
+aside h1{font-size:17px;padding:4px 8px 12px}
+#presets{flex:1;overflow:auto}
+.preset{display:block;width:100%;text-align:left;border:0;padding:9px 10px;margin-bottom:2px;white-space:normal}
+.preset{display:flex;gap:10px;align-items:center}
+.preset img{width:36px;height:36px;border-radius:8px;object-fit:cover;flex:none}
+.preset small{display:block;color:var(--muted);font-size:12px}
+.preset.on{background:var(--on)}
+.row{display:flex;gap:8px;align-items:center}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+main{flex:1;display:flex;flex-direction:column;min-width:0;padding:18px 24px 12px}
+header{display:flex;align-items:center;gap:16px}
+header h2{font-size:22px;font-weight:600}
+#status{color:var(--muted);font-size:13px;word-break:break-word}
+#status.good{color:var(--good)}#status.bad{color:var(--bad)}
+#play{font-size:17px;font-weight:600;padding:11px 46px}
+nav{display:flex;gap:22px;border-bottom:1px solid var(--line);margin:14px 0}
+nav button{border:0;background:none;border-radius:0;padding:6px 0 9px;color:var(--muted);border-bottom:2px solid transparent}
+nav button.on{color:var(--text);border-bottom-color:var(--accent)}
+section{flex:1;overflow:auto;padding-right:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:12px}
+.card h3{font-size:14px;margin-bottom:10px}
+label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.wide{grid-column:1/-1}
+.hint{font-size:12px;color:var(--muted);margin-top:8px}
+.list{max-height:210px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.item{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.item span{flex:1;min-width:0;overflow-wrap:anywhere}
+.item input{width:auto}
+.item small{display:block;color:var(--muted);font-size:11px}
+#flagmenu{border:1px solid var(--line);border-radius:8px;margin-top:8px;padding:8px 12px;max-height:240px;overflow:auto;background:var(--card)}
+#flagmenu label{display:flex;gap:8px;font-size:13px;color:var(--text);padding:4px 0;margin:0;align-items:baseline}
+#flagmenu input,#flagmenu select{width:auto}
+#flagmenu small{color:var(--muted)}
+footer{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}
+#log{font:12px Consolas,monospace;height:130px;overflow:auto;white-space:pre-wrap;background:#1e1f22;color:#d6d8dc;border-radius:8px;padding:8px;margin-top:6px;user-select:text}
+#bar{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:13px;color:var(--muted)}
+#progress{flex:1;height:10px;appearance:none;border:0;border-radius:5px;overflow:hidden}
+#progress::-webkit-progress-bar{background:var(--line)}
+#progress::-webkit-progress-value{background:var(--good);transition:width .4s}
+#patches{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px}
+.patch{display:flex;gap:8px;align-items:center;margin:0;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font-size:13px;overflow-wrap:anywhere;cursor:pointer}
+.patch:has(:checked){background:var(--on);border-color:var(--accent)}
+.patch input{width:auto}
+.patch.broken{border-color:var(--bad)}
+.patch small{display:block;color:var(--bad);font-size:11px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<aside>
+  <h1>SM64 Launcher</h1>
+  <div id="presets"></div>
+  <button id="addbtn" class="primary" style="margin-bottom:8px">+ Add a game</button>
+  <div class="grid2" id="manage">
+    <button data-a="duplicate">Duplicate</button><button data-a="remove">Remove</button>
+    <button data-a="export" data-kind="source" style="grid-column:1/-1">Export (share)</button>
+  </div>
+</aside>
+<main>
+  <header>
+    <div style="flex:1;min-width:0"><h2 id="title"></h2><div id="status" role="status" aria-live="polite"></div></div>
+    <button id="cancel" data-a="cancel" hidden>Cancel</button>
+    <button id="play" class="primary" data-a="play">Play</button>
+  </header>
+  <div id="bar" hidden><progress id="progress" max="100" value="0" aria-label="Build progress"></progress><span id="percent"></span></div>
+  <nav>
+    <button data-tab="play" class="on">Play</button><button data-tab="build">Build</button><button data-tab="patches" data-kind="source" id="patchtab">Patches</button>
+    <button data-tab="packs">Packs</button><button data-tab="setup">Setup</button>
+  </nav>
+
+  <section id="tab-add" hidden>
+    <div class="card"><h3>Choose what to install</h3><div class="list" id="templates" style="max-height:none"></div></div>
+    <div class="row"><button data-a="adopt">Add a folder already built</button><button data-a="import">Import a shared preset</button><button data-a="new">Blank preset</button></div>
+  </section>
+
+  <section id="tab-play">
+    <div class="card" id="apcard">
+      <h3>Archipelago</h3>
+      <div class="fields">
+        <div><label for="profile">Profile</label><input id="profile" list="profiles" placeholder="Name this connection"><datalist id="profiles"></datalist></div>
+        <div class="row" style="align-self:end"><button data-a="saveprofile">Save profile</button><button data-a="deleteprofile">Delete</button></div>
+        <div><label for="server">Server:port</label><input id="server" placeholder="archipelago.gg:38281"></div>
+        <div><label for="slot">Slot name</label><input id="slot"></div>
+        <div><label for="password">Password</label><input id="password" type="password"></div>
+        <div><label for="file">Offline .apsm64ex file (replaces server and slot)</label><div class="row"><input id="file"><button data-a="browse" data-f="file">Browse</button></div></div>
+      </div>
+    </div>
+    <div class="card"><label for="args">Extra launch options</label><input id="args"></div>
+    <label class="patch" data-kind="source"><input type="checkbox" id="fast">Fast start: load textures while playing, not at launch (small stutters possible; shared by all builds)</label>
+  </section>
+
+  <section id="tab-build" hidden>
+    <div class="card" id="protected" hidden>This existing build is protected: it can be played and checked for updates, never rebuilt. Use Duplicate to install a separate copy.</div>
+    <div class="card">
+      <div class="fields">
+        <div class="wide"><label for="name">Preset name</label><input id="name"></div>
+        <div class="wide" data-kind="exe"><label for="exe">Game .exe</label><div class="row"><input id="exe"><button data-a="browse" data-f="exe">Browse</button></div></div>
+        <div class="wide" data-kind="source"><label for="source">Version</label><select id="source" data-mod></select></div>
+        <div class="wide" data-kind="source"><label for="repo">Repository</label><input id="repo"></div>
+        <div data-kind="source"><label for="branch">Branch</label><input id="branch"></div>
+        <div data-kind="source"><label for="region">ROM region</label><select id="region"><option value="us">US</option><option value="jp">JP</option></select></div>
+        <div class="wide" data-kind="source"><label for="dir">Folder (no spaces; empty = builds\)</label><div class="row"><input id="dir"><button data-a="browse" data-f="dir">Browse</button></div></div>
+        <div class="wide" data-kind="source"><label for="flags">Build options</label><div class="row"><input id="flags"><button id="flagbtn" aria-expanded="false">Options ▾</button></div><div id="flagmenu" hidden></div></div>
+      </div>
+    </div>
+    <label class="patch" style="margin-bottom:10px" data-kind="source"><input type="checkbox" id="priority">Priority build (faster on a busy PC, other programs may stutter)</label>
+    <div class="row">
+      <button class="primary" data-a="build" data-mod data-kind="source">Install / Rebuild</button>
+      <button data-a="update" data-kind="source">Check for updates</button>
+      <button data-a="open">Open folder</button>
+      <button data-a="image">Change picture</button>
+      <button data-a="clean" data-mod data-kind="source">Delete old builds</button>
+    </div>
+  </section>
+
+  <section id="tab-patches" hidden>
+    <div class="row" style="margin-bottom:12px">
+      <input id="search" type="search" placeholder="Search patches" aria-label="Search patches">
+      <label class="patch" style="flex:none;white-space:nowrap"><input type="checkbox" id="onlyon">Ticked only</label>
+      <button data-a="addpatch" data-mod>Add file</button><button data-a="getpatches" data-mod>Get online</button><button data-a="checkpatches" data-mod>Test selection</button>
+    </div>
+    <div id="patches"></div>
+    <div class="hint">Install / Rebuild on the Build tab applies the ticked patches.</div>
+  </section>
+
+  <section id="tab-packs" hidden>
+    <div class="card">
+      <h3>Installed in this build</h3>
+      <div class="list" id="packs"></div>
+      <div class="hint">Untick a pack to play without it. A ticked DynOS pack still has to be enabled in the game's DynOS menu.</div>
+    </div>
+    <div class="card">
+      <h3>Add</h3>
+      <div class="row">
+        <button data-a="packfile">From file (.zip, .7z, .png)</button>
+        <button data-a="packfolder">From folder</button>
+      </div>
+      <div class="row" style="margin-top:10px"><input id="url" aria-label="Pack download address" placeholder="https://… link to a .zip or .7z"><button data-a="packurl">Download</button></div>
+      <div class="hint">A .png replaces the game texture that has the same file name, for example segment2.06000.rgba16.png.</div>
+    </div>
+    <div class="card"><h3>Download</h3><div class="list" id="catalog"></div></div>
+    <div class="card" id="texcard" hidden>
+      <h3 id="textitle">Textures</h3>
+      <div class="row"><input id="texsearch" placeholder="Search textures"><button id="texapply">Apply</button><button id="texclose">Close</button></div>
+      <div class="hint" id="texcount"></div>
+      <div class="list" id="texlist"></div>
+    </div>
+  </section>
+
+  <section id="tab-setup" hidden>
+    <div class="card">
+      <div class="fields">
+        <div class="wide"><label for="msys">MSYS2 folder</label><div class="row"><input id="msys"><button data-a="browse" data-f="msys">Browse</button></div></div>
+        <div class="wide"><label for="us">US ROM</label><div class="row"><input id="us"><button data-a="browse" data-f="us">Browse</button></div></div>
+        <div class="wide"><label for="jp">JP ROM</label><div class="row"><input id="jp"><button data-a="browse" data-f="jp">Browse</button></div></div>
+      </div>
+      <div class="row" style="margin-top:14px"><button data-a="check">Check requirements</button><button data-a="install">Install missing packages</button></div>
+      <div class="hint">Only needed to compile. Use your own legally dumped ROMs.</div>
+    </div>
+  </section>
+
+  <footer>
+    <button id="logbtn" aria-expanded="false">Show log</button>
+    <div id="log" hidden></div>
+  </footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const FIELDS = ['name','repo','branch','region','dir','exe','flags','args','profile','server','slot','password','file','msys','us','jp','url'];
+const FLAGS = [
+  ['BETTERCAMERA','Free analog camera (Puppycam)'],['NODRAWINGDISTANCE','No draw distance (may affect gameplay)'],
+  ['TEXTURE_FIX','Texture bug fixes'],['EXTERNAL_DATA','External textures and sounds (needed for texture packs)'],
+  ['DISCORDRPC','Discord Rich Presence'],['EXT_OPTIONS_MENU','Options menu in game (on by default)'],
+  ['TEXTSAVES','Text save files (experimental)'],['DEBUG','Debug build'],['WINDOWS_CONSOLE','Show a console window']];
+let state = {}, loaded = false, shown = null;
+
+// make gives no overall total, so count the lines that stand for one unit of work (asset, sound, object file).
+// shortcut: TOTAL is measured on a full sm64ex build; an incremental build or a very different fork jumps to 100.
+const WORK = /^(extracting |printf |hexdump |aiff_extract|.*vadpcm_enc |cc -|gcc -|g\+\+ -|\[ *\d+%\])/gm, TOTAL = 5712;
+let done = 0;
+function setProgress(v) {
+  $('progress').value = v;
+  $('percent').textContent = Math.floor(v) + ' %';
+}
+function progressLog(text) {
+  if ($('bar').hidden) return;
+  const step = [...text.matchAll(/^STEP (\d+) (\d+)/gm)].pop();
+  if (step) return setProgress(100 * step[1] / step[2]);
+  if (!state.building) return;
+  done += (text.match(WORK) || []).length;
+  // Download and ROM extraction print little: show each stage so the bar does not sit at 0.
+  const stage = text.includes('== Compiling') ? 10 : text.includes('== Applying patch') ? 8 : text.includes('== Downloading') ? 2 : 0;
+  setProgress(Math.max($('progress').value, stage, Math.min(99, 10 + 89 * done / TOTAL)));
+}
+function progressStatus(text, level) {
+  const patches = /^(Testing the ticked|Downloading patches)/.test(text);
+  if (patches || text.startsWith('Building ')) {
+    state.building = !patches; done = 0; setProgress(0); $('bar').hidden = false;
+    if (patches) { $('progress').removeAttribute('value'); $('percent').textContent = 'getting the game code...'; }  // no steps yet
+  }
+  else if (level === 'good' && !$('bar').hidden) setProgress(100);
+  else if (!state.busy) $('bar').hidden = true;
+}
+function form() {
+  const f = {};
+  FIELDS.forEach(k => f[k] = $(k).value.replace(/[\r\n]/g, ' '));
+  f.patches = [...document.querySelectorAll('#patches input:checked')].map(i => i.value).join('|');
+  f.order = [...document.querySelectorAll('#patches input')].map(i => i.value).join('|');
+  f.priority = $('priority').checked ? '1' : '';
+  return f;
+}
+function send(action, extra = {}) {
+  const f = loaded ? {...form(), ...extra} : extra;
+  window.chrome.webview.postMessage(action + '\n' + Object.entries(f).map(([k, v]) => k + '=' + v).join('\n'));
+}
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+}
+function flagValue(name) {
+  const m = $('flags').value.split(/\s+/).find(t => t.startsWith(name + '='));
+  return m ? m.slice(name.length + 1) : '';
+}
+function setFlag(name, value) {
+  const rest = $('flags').value.split(/\s+/).filter(t => t && !t.startsWith(name + '='));
+  if (value !== '') rest.push(name + '=' + value);
+  $('flags').value = rest.join(' ');
+  send('save');
+}
+function drawFlags() {
+  const menu = $('flagmenu');
+  menu.replaceChildren(...FLAGS.map(([n, help]) => {
+    const def = n === 'EXT_OPTIONS_MENU';
+    const box = el('input', {type: 'checkbox', checked: flagValue(n) === '1' || (def && flagValue(n) === '')});
+    box.onchange = () => setFlag(n, box.checked ? (def ? '' : '1') : (def ? '0' : ''));
+    return el('label', {}, box, el('span', {}, n + ' '), el('small', {}, help));
+  }));
+  const sel = el('select', {}, ...['', 'GL_LEGACY', 'D3D11'].map(v => el('option', {value: v, textContent: v || 'OpenGL (default)'})));
+  sel.value = flagValue('RENDER_API');
+  sel.onchange = () => setFlag('RENDER_API', sel.value);
+  menu.append(el('label', {}, el('span', {}, 'Renderer '), sel));
+}
+// Default picture: the app's star on a colour of its own, so presets stay easy to tell apart.
+function defaultImage(p) {
+  const hue = [...p.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  const at = i => { const r = i % 2 ? 13.5 : 29, a = i * Math.PI / 5; return `${36 + r * Math.sin(a)},${38 - r * Math.cos(a)}`; };
+  const outline = [...Array(10).keys()].map(at).join(' ');
+  const facets = [...Array(10).keys()].map(i =>
+    `<polygon points="36,38 ${at(i)} ${at((i + 1) % 10)}" fill="${i % 2 ? '#d98a16' : '#ffdc5a'}"/>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"><rect width="72" height="72" fill="hsl(${hue},45%,36%)"/><polygon points="${outline}" fill="none" stroke="#5c2e0a" stroke-width="5" stroke-linejoin="round"/>${facets}</svg>`;
+  return 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+// Download sizes, asked from GitHub once per session when the Packs tab is opened.
+const sizes = {};
+async function showSizes() {
+  for (const c of state.catalog || []) {
+    if (c.repo && !(c.id in sizes)) {
+      sizes[c.id] = '';
+      try {
+        const r = await (await fetch(`https://api.github.com/repos/${c.repo}/releases/latest`)).json();
+        const a = r.assets.find(a => a.name.endsWith(c.ext));
+        if (a) sizes[c.id] = ` (${Math.round(a.size / 1048576)} MB)`;
+      } catch { delete sizes[c.id]; }  // offline or rate limited: try again next time
+    }
+    const e = document.querySelector(`[data-size="${c.id}"]`);
+    if (e) e.textContent = sizes[c.id] || '';
+  }
+}
+function sizeTag(id) {
+  const e = el('span', {textContent: sizes[id] || ''});
+  e.dataset.size = id;
+  return e;
+}
+// Textures of one pack: ticked = used. Only the first matches are drawn, packs hold thousands.
+let tex = null;
+function drawTextures() {
+  if (!tex) return;
+  const q = $('texsearch').value.toLowerCase();
+  const found = tex.items.filter(n => n.toLowerCase().includes(q));
+  $('texcount').textContent = `${found.length} match, ${Math.min(found.length, 200)} shown. ${tex.off.size} turned off.`;
+  $('texlist').replaceChildren(...found.slice(0, 200).map(n => {
+    const box = el('input', {type: 'checkbox', checked: !tex.off.has(n)});
+    box.onchange = () => { box.checked ? tex.off.delete(n) : tex.off.add(n); drawTextures(); };
+    return el('label', {className: 'item'}, box, el('span', {}, n));
+  }));
+}
+function render(s) {
+  if (state.current !== s.current) { $('texcard').hidden = true; tex = null; }
+  state = s;
+  $('presets').replaceChildren(...s.presets.map(p => {
+    const b = el('button', {className: 'preset' + (p.id === s.current ? ' on' : ''), disabled: s.busy},
+                 el('img', {src: p.image || defaultImage(p), alt: ''}),
+                 el('span', {}, p.name, el('small', {}, p.ready ? 'Ready to play' : 'Not installed')));
+    b.onclick = () => send('select', {id: p.id});
+    return b;
+  }));
+  FIELDS.forEach(k => { if (k !== 'url' && k in s.fields) $(k).value = s.fields[k]; });
+  $('priority').checked = s.fields.priority === '1';
+  $('fast').checked = s.fast;
+  loaded = true;
+  $('title').textContent = s.fields.name || 'No preset';
+  const src = $('source');
+  src.replaceChildren(el('option', {value: '', textContent: 'Custom (type your own below)'}),
+    ...s.templates.filter(t => t.repo).map(t => el('option', {value: t.id, textContent: t.name})));
+  src.value = (s.templates.find(t => t.repo && t.repo === s.fields.repo) || {id: ''}).id;
+  $('templates').replaceChildren(...s.templates.map(t => {
+    const b = el('button', {textContent: 'Add', disabled: s.busy}); b.onclick = () => send('new', {id: t.id});
+    return el('div', {className: 'item'}, el('img', {src: defaultImage(t), alt: '', width: 36, height: 36}), el('span', {}, t.name), b);
+  }));
+  // With nothing added yet, the list of games is the home screen.
+  const none = !s.current;
+  document.querySelector('header').hidden = document.querySelector('nav').hidden = $('manage').hidden = none;
+  if (none) showTab('add');
+  else if (!$('tab-add').hidden && s.current !== shown) showTab('play');
+  shown = s.current;
+  $('profiles').replaceChildren(...s.profiles.map(n => el('option', {value: n})));
+  $('apcard').hidden = !s.ap;
+  $('protected').hidden = !s.adopted;
+  document.querySelectorAll('[data-kind]').forEach(e => e.hidden = e.dataset.kind !== s.kind);
+  $('patches').replaceChildren(...(s.patches.length ? s.patches.map(p => {
+    const box = el('input', {type: 'checkbox', checked: p.on, value: p.path, disabled: s.adopted});
+    box.onchange = () => { filterPatches(); send('save'); };
+    const file = p.path.split(/[\\/]/).pop();
+    return el('label', {className: 'patch' + (p.note ? ' broken' : ''), title: p.path}, box,
+      el('span', {}, file.replace(/\.patch$/i, ''), ...(p.note ? [el('small', {}, p.note)] : [])));
+  }) : [el('div', {className: 'item'}, 'No patches listed.')]));
+  filterPatches();
+  $('packs').replaceChildren(...(s.packs.length ? s.packs.map(p => {
+    const row = el('div', {className: 'item'}, el('span', {}, p.name, el('small', {}, (p.dynos ? 'DynOS' : 'Textures') + (p.on ? '' : ' (off)'))));
+    const t = el('input', {type: 'checkbox', checked: p.on, disabled: s.busy, ariaLabel: 'Use ' + p.name});  // ticked = used by the game
+    t.onchange = () => send('packtoggle', {pack: p.path});
+    row.prepend(t);
+    if (!p.dynos) { const x = el('button', {textContent: 'Textures', disabled: s.busy}); x.onclick = () => send('texlist', {pack: p.path}); row.append(x); }
+    const r = el('button', {textContent: 'Remove', disabled: s.busy}); r.onclick = () => send('packremove', {pack: p.path}); row.append(r);
+    return row;
+  }) : [el('div', {className: 'item'}, 'Nothing added yet.')]));
+  $('catalog').replaceChildren(...s.catalog.map(c => {
+    const b = el('button', {textContent: c.file ? 'Add' : 'Download', disabled: s.busy}); b.onclick = () => send('packcatalog', {id: c.id});
+    return el('div', {className: 'item'}, el('span', {}, c.name, sizeTag(c.id), el('small', {}, c.note)), b);
+  }));
+  document.querySelectorAll('[data-a]').forEach(b => b.disabled = s.busy && !['cancel', 'open', 'play'].includes(b.dataset.a));
+  if (s.adopted) document.querySelectorAll('[data-mod]').forEach(b => b.disabled = true);
+  const cur = s.presets.find(p => p.id === s.current);
+  // Nothing to play yet: the same button installs.
+  const install = !!cur && !cur.ready && s.kind === 'source' && !s.adopted;
+  $('play').dataset.a = install ? 'build' : 'play';
+  $('play').textContent = install ? 'Install' : 'Play';
+  $('play').disabled = install ? s.busy : !(cur && cur.ready);
+  $('cancel').hidden = !s.busy;
+  drawFlags();
+}
+window.chrome.webview.addEventListener('message', ({data}) => {
+  if (data.type === 'state') render(data);
+  else if (data.type === 'status') { $('status').textContent = data.text; $('status').className = data.level; progressStatus(data.text, data.level); }
+  else if (data.type === 'set') { $(data.field).value = data.value; send('refresh'); }
+  else if (data.type === 'tab') showTab(data.tab);
+  else if (data.type === 'textures') {
+    tex = {pack: data.pack, items: data.items, off: new Set(data.off)};
+    $('textitle').textContent = 'Textures of ' + data.pack.split(/[\\/]/).pop().replace(/\.zip.*$/, '');
+    $('texsearch').value = ''; $('texcard').hidden = false; drawTextures();
+    $('texcard').scrollIntoView();
+  }
+  else if (data.type === 'log') {
+    progressLog(data.text);
+    const log = $('log');
+    log.textContent = (log.textContent + data.text.replace(/\r/g, '')).slice(-60000);
+    log.scrollTop = log.scrollHeight;
+  }
+});
+function filterPatches() {
+  const text = $('search').value.toLowerCase(), only = $('onlyon').checked;
+  document.querySelectorAll('#patches label').forEach(l =>
+    l.hidden = !l.title.split(/[\\/]/).pop().toLowerCase().includes(text) || (only && !l.firstChild.checked));
+  const n = document.querySelectorAll('#patches input:checked').length;
+  $('patchtab').textContent = n ? `Patches (${n})` : 'Patches';
+}
+$('search').oninput = $('onlyon').onchange = filterPatches;
+function showTab(name) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  document.querySelectorAll('section').forEach(s => s.hidden = s.id !== 'tab-' + name);
+  if (name === 'packs') showSizes();
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+document.querySelectorAll('[data-a]').forEach(b => b.onclick = () => send(b.dataset.a, b.dataset.f ? {field: b.dataset.f} : {}));
+FIELDS.forEach(k => $(k).addEventListener('change', () => {
+  if (k === 'url') return;
+  if (k === 'name') $('title').textContent = $(k).value;
+  send(k === 'profile' ? 'loadprofile' : k === 'region' ? 'refresh' : 'save');
+}));
+$('fast').onchange = () => send('faststart', {on: $('fast').checked ? '1' : ''});
+$('priority').onchange = () => send('save');
+$('source').onchange = () => $('source').value && send('source', {id: $('source').value});
+$('addbtn').onclick = () => showTab('add');
+$('texsearch').oninput = drawTextures;
+$('texclose').onclick = () => { $('texcard').hidden = true; tex = null; };
+$('texapply').onclick = () => { if (tex && !state.busy) send('texapply', {pack: tex.pack, off: [...tex.off].join('|')}); };
+$('flagbtn').onclick = e => {
+  e.preventDefault();
+  const m = $('flagmenu');
+  m.hidden = !m.hidden;
+  $('flagbtn').setAttribute('aria-expanded', !m.hidden);
+  drawFlags();
+};
+$('logbtn').onclick = () => {
+  const l = $('log');
+  l.hidden = !l.hidden;
+  $('logbtn').textContent = l.hidden ? 'Show log' : 'Hide log';
+};
+send('ready');
+</script>
+</body>
+</html>

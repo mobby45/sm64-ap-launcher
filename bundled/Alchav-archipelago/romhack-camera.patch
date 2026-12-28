@@ -1,0 +1,481 @@
+diff --git a/src/game/camera.c b/src/game/camera.c
+index 82df627..cc19f32 100644
+--- a/src/game/camera.c
++++ b/src/game/camera.c
+@@ -462,6 +462,12 @@ s32 update_slide_or_0f_camera(struct Camera *c, Vec3f, Vec3f);
+ s32 update_spiral_stairs_camera(struct Camera *c, Vec3f, Vec3f);
+ 
+ typedef s32 (*CameraTransition)(struct Camera *c, Vec3f, Vec3f);
++// Romhack camera (sm64coopdx)
++static u8 sForceRomhackCamera = FALSE;
++static s32 romhack_allows_override(s16 mode);
++static s32 update_rom_hack_camera(struct Camera *c, Vec3f focus, Vec3f pos);
++static void mode_rom_hack_camera(struct Camera *c);
++
+ CameraTransition sModeTransitions[] = {
+     NULL,
+     update_radial_camera,
+@@ -480,7 +486,9 @@ CameraTransition sModeTransitions[] = {
+     update_8_directions_camera,
+     update_slide_or_0f_camera,
+     update_mario_camera,
+-    update_spiral_stairs_camera
++    update_spiral_stairs_camera,
++    NULL, // CAMERA_MODE_NEWCAM
++    update_rom_hack_camera
+ };
+ 
+ // Move these two tables to another include file?
+@@ -944,7 +952,7 @@ s32 update_8_directions_camera(struct Camera *c, Vec3f focus, Vec3f pos) {
+     calc_y_to_curr_floor(&posY, 1.f, 200.f, &focusY, 0.9f, 200.f);
+     focus_on_mario(focus, pos, posY + yOff, focusY + yOff, sLakituDist + baseDist, pitch, camYaw);
+     pan_ahead_of_player(c);
+-    if (gCurrLevelArea == AREA_DDD_SUB) {
++    if (c->mode != CAMERA_MODE_ROM_HACK && gCurrLevelArea == AREA_DDD_SUB) {
+         camYaw = clamp_positions_and_find_yaw(pos, focus, 6839.f, 995.f, 5994.f, -3945.f);
+     }
+ 
+@@ -2921,6 +2929,11 @@ void set_camera_mode(struct Camera *c, s16 mode, s16 frames) {
+     struct LinearTransitionPoint *start = &sModeInfo.transitionStart;
+     struct LinearTransitionPoint *end = &sModeInfo.transitionEnd;
+ 
++    if (c->mode == CAMERA_MODE_ROM_HACK
++        && (romhack_allows_override(mode) || (configRomhackSwitchable && sForceRomhackCamera))) {
++        return;
++    }
++
+ #ifdef BETTERCAMERA
+     if (mode != CAMERA_MODE_NEWCAM && gLakituState.mode != CAMERA_MODE_NEWCAM)
+     {
+@@ -3055,7 +3068,7 @@ void update_lakitu(struct Camera *c) {
+         gLakituState.roll += sHandheldShakeRoll;
+         gLakituState.roll += gLakituState.keyDanceRoll;
+ 
+-        if (c->mode != CAMERA_MODE_C_UP && c->cutscene == 0
++        if (c->mode != CAMERA_MODE_C_UP && c->cutscene == 0 && (c->mode != CAMERA_MODE_ROM_HACK || !configRomhackFollowing)
+ #ifdef BETTERCAMERA
+             && c->mode != CAMERA_MODE_NEWCAM
+ #endif
+@@ -3082,6 +3095,243 @@ void update_lakitu(struct Camera *c) {
+ }
+ 
+ 
++// Romhack camera, ported from sm64coopdx: eight directions, two zoom levels, follows Mario.
++static s16 sRomHackYaw = 0;
++static u8 sRomHackZoom = TRUE;
++static u8 sRomHackIsUpdate = FALSE;
++static f32 sRomHackWaterFocus = 0.f;
++static f32 sRomHackWaterPitchOffset = 0.f;
++
++static s32 romhack_allows_override(s16 mode) {
++    switch (mode) {
++        case CAMERA_MODE_NONE:
++        case CAMERA_MODE_BEHIND_MARIO:
++        case CAMERA_MODE_C_UP:
++        case CAMERA_MODE_WATER_SURFACE:
++        case CAMERA_MODE_INSIDE_CANNON:
++        case CAMERA_MODE_BOSS_FIGHT:
++#ifdef BETTERCAMERA
++        case CAMERA_MODE_NEWCAM:
++#endif
++            return FALSE;
++    }
++    return TRUE;
++}
++
++static void romhack_camera_leave(struct Camera *c) {
++    if (c->mode == CAMERA_MODE_ROM_HACK) {
++        c->mode = c->defMode;
++        set_camera_mode(c, c->defMode, 0);
++    }
++}
++
++static s32 update_romhack_camera_override(struct Camera *c) {
++    // "Automatic" means non-vanilla levels only, and every level here is vanilla.
++    if (configRomhackCamera != 1) {
++        romhack_camera_leave(c);
++        return FALSE;
++    }
++    if (gCurrDemoInput != NULL) return FALSE;
++    if (!configRomhackBowser && (gCurrLevelNum == LEVEL_BOWSER_1 || gCurrLevelNum == LEVEL_BOWSER_2
++                                 || gCurrLevelNum == LEVEL_BOWSER_3)) {
++        romhack_camera_leave(c);
++        return FALSE;
++    }
++    if (c->mode == CAMERA_MODE_BOSS_FIGHT) {
++        set_camera_mode(c, CAMERA_MODE_ROM_HACK, 0);
++        return TRUE;
++    }
++    if (c->mode == CAMERA_MODE_ROM_HACK || (configRomhackSwitchable
++            && (c->mode == CAMERA_MODE_BEHIND_MARIO || c->mode == CAMERA_MODE_WATER_SURFACE))) {
++        return TRUE;
++    }
++    if (!romhack_allows_override(c->mode)) return FALSE;
++    set_camera_mode(c, CAMERA_MODE_ROM_HACK, 0);
++    return TRUE;
++}
++
++static s32 romhack_camera_can_see(Vec3f from) {
++    struct Surface *surf = NULL;
++    Vec3f target, dir, hit;
++    f32 dist, floorHeight;
++    s16 pitch, yaw;
++    s16 spread = sRomHackZoom ? 7 : 5;
++    s32 i, j;
++
++    if (!configRomhackCollision) return TRUE;
++    floorHeight = find_floor(from[0], from[1], from[2], &surf);
++    if (surf == NULL || floorHeight <= -11000.f) return FALSE;
++    vec3f_get_dist_and_angle(from, sMarioCamState->pos, &dist, &pitch, &yaw);
++    for (i = -1; i <= 1; i++) {
++        for (j = -1; j <= 1; j++) {
++            if (i != 0 && j != 0) continue;
++            vec3f_set_dist_and_angle(from, target, dist, pitch + DEGREES(j) * spread, yaw + DEGREES(i) * spread);
++            dir[0] = target[0] - from[0];
++            dir[1] = target[1] + 75.f - from[1];
++            dir[2] = target[2] - from[2];
++            find_surface_on_ray(from, dir, &surf, hit);
++            if (surf == NULL) return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++static void romhack_camera_walk(Vec3f pos, Vec3f dir, f32 dist) {
++    struct Surface *surf = NULL;
++    Vec3f move, hit;
++    s32 i;
++
++    for (i = 0; i < 3; i++) move[i] = dir[i] * dist;
++    find_surface_on_ray(pos, move, &surf, hit);
++    for (i = 0; i < 3; i++) pos[i] = surf == NULL ? pos[i] + move[i] : hit[i] - dir[i] * 5.f;
++}
++
++static void mode_rom_hack_camera(struct Camera *c) {
++    s16 oldAreaYaw = sAreaYaw;
++    s16 side = configRomhackInvertX ? -1 : 1;
++    f32 *mPos = sMarioCamState->pos;
++    f32 dist, height;
++    Vec3f oldPos, pos, dir;
++    s32 i;
++
++    vec3f_copy(oldPos, c->pos);
++
++    if (gPlayer1Controller->buttonPressed & L_CBUTTONS) {
++        sRomHackYaw += DEGREES(45) * side;
++        play_sound_cbutton_side();
++    }
++    if (gPlayer1Controller->buttonPressed & R_CBUTTONS) {
++        sRomHackYaw -= DEGREES(45) * side;
++        play_sound_cbutton_side();
++    }
++    if (gPlayer1Controller->buttonPressed & U_CBUTTONS) {
++        if (!sRomHackZoom) {
++            sRomHackZoom = TRUE;
++            play_sound_cbutton_up();
++        } else {
++            set_mode_c_up(c);
++        }
++    }
++    if (gPlayer1Controller->buttonPressed & D_CBUTTONS) {
++        if (sRomHackZoom) {
++            play_sound_cbutton_down();
++        } else {
++            play_sound_button_change_blocked();
++        }
++        sRomHackZoom = FALSE;
++    }
++
++    if (configRomhackDpad) {
++        if (gPlayer1Controller->buttonPressed & U_JPAD) {
++            sRomHackYaw = DEGREES(180 + 90) - sMarioCamState->faceAngle[1];
++        } else if (gPlayer1Controller->buttonDown & L_JPAD) {
++            sRomHackYaw -= DEGREES(0.5) * -side;
++        } else if (gPlayer1Controller->buttonDown & R_JPAD) {
++            sRomHackYaw += DEGREES(0.5) * -side;
++        } else if (gPlayer1Controller->buttonPressed & D_JPAD) {
++            s32 step = DEGREES(45);
++            s32 rest = sRomHackYaw % step; // snap to the nearest 45 degrees
++            sRomHackYaw -= rest;
++            if (rest >= step / 2) sRomHackYaw += step;
++            else if (rest <= -step / 2) sRomHackYaw -= step;
++        }
++    } else {
++        sRomHackYaw = (sRomHackYaw / DEGREES(45)) * DEGREES(45);
++    }
++
++    sRomHackIsUpdate = TRUE;
++    update_rom_hack_camera(c, c->focus, pos);
++    sRomHackIsUpdate = FALSE;
++
++    dist = sRomHackZoom ? 900.f : 1400.f;
++    height = sRomHackZoom ? 300.f : 450.f;
++    pos[0] = mPos[0] + coss(sRomHackYaw) * dist;
++    pos[1] = mPos[1] + height;
++    pos[2] = mPos[2] + sins(sRomHackYaw) * dist;
++
++    if (sMarioCamState->action & ACT_FLAG_HANGING) {
++        f32 ceil = sMarioGeometry.currCeilHeight;
++        f32 floor = sMarioGeometry.currFloorHeight;
++        if (floor < ceil - 400.f) floor = ceil - 400.f;
++        if (pos[1] - 400.f > floor + (ceil - floor) * 0.4f) pos[1] -= 400.f;
++    }
++
++    if (romhack_camera_can_see(pos)) {
++        vec3f_copy(c->pos, pos);
++    } else {
++        dir[0] = pos[0] - mPos[0];
++        dir[1] = pos[1] - (mPos[1] + 150.f);
++        dir[2] = pos[2] - mPos[2];
++        vec3f_normalize(dir);
++        vec3f_set(c->pos, mPos[0], mPos[1] + 150.f, mPos[2]);
++        romhack_camera_walk(c->pos, dir, dist);
++    }
++
++    for (i = 0; i < 3; i += 2) c->pos[i] = c->pos[i] * 0.6f + oldPos[i] * 0.4f;
++    if (!configRomhackFollowing) {
++        f32 goalHeight = c->pos[1];
++        f32 rate = 20.f + ABS(oldPos[1] - goalHeight) / 20;
++        c->pos[1] = oldPos[1];
++        approach_camera_height(c, goalHeight, rate);
++    } else {
++        c->pos[1] = c->pos[1] * 0.6f + oldPos[1] * 0.4f;
++    }
++
++    if (sRomHackZoom) {
++        gCameraMovementFlags &= ~CAM_MOVE_ZOOMED_OUT;
++    } else {
++        gCameraMovementFlags |= CAM_MOVE_ZOOMED_OUT;
++    }
++    c->yaw = DEGREES(90) - sRomHackYaw;
++    c->nextYaw = c->yaw;
++    sAreaYaw = sRomHackYaw;
++    sAreaYawChange = sAreaYaw - oldAreaYaw;
++
++    if (!configRomhackFollowing) {
++        set_camera_height(c, c->pos[1]);
++    }
++}
++
++// Also the mode transition function, called when the camera switches to this mode.
++static s32 update_rom_hack_camera(struct Camera *c, Vec3f focus, Vec3f pos) {
++    struct MarioState *m = gMarioState;
++    s16 camYaw;
++    f32 posY, focusY;
++    Vec3f water;
++    s32 i;
++
++    if (!sRomHackIsUpdate) { // just switched: keep the side the camera is on
++        sRomHackYaw = DEGREES(90) - atan2s(c->pos[2] - sMarioCamState->pos[2], c->pos[0] - sMarioCamState->pos[0]);
++        sRomHackYaw = (sRomHackYaw / DEGREES(45)) * DEGREES(45);
++    }
++
++    camYaw = c->yaw;
++    sAreaYaw = camYaw;
++    calc_y_to_curr_floor(&posY, 1.f, 200.f, &focusY, 0.9f, 200.f);
++    focus_on_mario(focus, pos, posY + 125.f, focusY + 125.f, sLakituDist + 1000.f, look_down_slopes(camYaw), sAreaYaw);
++    pan_ahead_of_player(c);
++
++    if (m->pos[1] <= m->waterLevel - 100) {
++        sRomHackWaterFocus = sRomHackWaterFocus < 0.95f ? sRomHackWaterFocus + 0.05f : 1.f;
++    } else {
++        sRomHackWaterFocus = sRomHackWaterFocus > 0.05f ? sRomHackWaterFocus - 0.05f : 0.f;
++    }
++    if (sRomHackWaterFocus > 0) {
++        vec3f_set_dist_and_angle(m->pos, water, 300.f, m->faceAngle[0], m->faceAngle[1]);
++        sRomHackWaterPitchOffset = sRomHackWaterPitchOffset * 0.9f + water[1] * 0.1f;
++        water[0] = m->pos[0];
++        water[1] = sRomHackWaterPitchOffset;
++        water[2] = m->pos[2];
++        for (i = 0; i < 3; i++) c->focus[i] += (water[i] - c->focus[i]) * sRomHackWaterFocus;
++    } else {
++        sRomHackWaterPitchOffset = m->pos[1];
++    }
++
++    c->yaw = DEGREES(90) - sRomHackYaw;
++    c->nextYaw = c->yaw;
++    return camYaw;
++}
++
+ /**
+  * The main camera update function.
+  * Gets controller input, checks for cutscenes, handles mode changes, and moves the camera
+@@ -3091,6 +3341,15 @@ void update_camera(struct Camera *c) {
+ 
+     gCamera = c;
+     update_camera_hud_status(c);
++
++    s32 romhack = update_romhack_camera_override(c);
++    if (configRomhackSwitchable && romhack
++        && ((gMarioState->action & ACT_GROUP_MASK) == ACT_GROUP_SUBMERGED || gMarioState->action == ACT_FLYING
++            || gMarioState->action == ACT_SHOT_FROM_CANNON)
++        && (gPlayer1Controller->buttonPressed & L_TRIG)) {
++        sForceRomhackCamera = c->mode != CAMERA_MODE_ROM_HACK;
++        set_camera_mode(c, sForceRomhackCamera ? CAMERA_MODE_ROM_HACK : CAMERA_MODE_BEHIND_MARIO, 0);
++    }
+     if (c->cutscene == 0) {
+         // Only process R_TRIG if 'fixed' is not selected in the menu
+         if (cam_select_alt_mode(0) == CAM_SELECTION_MARIO
+@@ -3254,6 +3513,10 @@ void update_camera(struct Camera *c) {
+                     mode_spiral_stairs_camera(c);
+                     break;
+ 
++                case CAMERA_MODE_ROM_HACK:
++                    mode_rom_hack_camera(c);
++                    break;
++
+ #ifdef BETTERCAMERA
+                 case CAMERA_MODE_NEWCAM:
+                     newcam_loop(c);
+@@ -3311,6 +3574,7 @@ void update_camera(struct Camera *c) {
+  * Reset all the camera variables to their arcane defaults
+  */
+ void reset_camera(struct Camera *c) {
++    sForceRomhackCamera = FALSE;
+     UNUSED s32 unused = 0;
+     UNUSED u8 unused1[16];
+     UNUSED struct LinearTransitionPoint *start = &sModeInfo.transitionStart;
+@@ -3493,7 +3757,7 @@ void init_camera(struct Camera *c) {
+             vec3f_set(sFixedModeBasePosition, -2985.f, 478.f, -5568.f);
+             break;
+     }
+-    if (c->mode == CAMERA_MODE_8_DIRECTIONS) {
++    if (c->mode == CAMERA_MODE_8_DIRECTIONS || c->mode == CAMERA_MODE_ROM_HACK) {
+         gCameraMovementFlags |= CAM_MOVE_ZOOMED_OUT;
+     }
+     switch (gCurrLevelArea) {
+@@ -6634,6 +6898,7 @@ struct CutsceneSplinePoint sEndingLookAtSkyFocus[] = {
+  * @return the camera's mode after processing, although this is unused in the code
+  */
+ s16 camera_course_processing(struct Camera *c) {
++    if (c->mode == CAMERA_MODE_ROM_HACK) return 0;
+     s16 level = gCurrLevelNum;
+     s16 mode;
+     s8 area = gCurrentArea->index;
+diff --git a/src/game/camera.h b/src/game/camera.h
+index 173ab8a..fdc7c72 100644
+--- a/src/game/camera.h
++++ b/src/game/camera.h
+@@ -112,6 +112,7 @@
+ #define CAMERA_MODE_8_DIRECTIONS      0x0E // AKA Parallel Camera, Bowser Courses & Rainbow Ride
+ #define CAMERA_MODE_FREE_ROAM         0x10
+ #define CAMERA_MODE_SPIRAL_STAIRS     0x11
++#define CAMERA_MODE_ROM_HACK          0x13 // as in sm64coopdx
+ #ifdef BETTERCAMERA
+ #define CAMERA_MODE_NEWCAM            0x12
+ #endif
+diff --git a/src/game/options_menu.c b/src/game/options_menu.c
+index d22d7de..0342899 100644
+--- a/src/game/options_menu.c
++++ b/src/game/options_menu.c
+@@ -329,6 +329,52 @@ static struct SubMenu menuCheats   = DEF_SUBMENU( menuStr[6], optsCheats );
+ 
+ /* main options menu definition */
+ 
++static const u8 rhStrTitle[] = {
++    ASCII_TO_DIALOG('R'), ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('M'), ASCII_TO_DIALOG('H'), ASCII_TO_DIALOG('A'), ASCII_TO_DIALOG('C'), ASCII_TO_DIALOG('K'), DIALOG_CHAR_SPACE, ASCII_TO_DIALOG('C'), ASCII_TO_DIALOG('A'), ASCII_TO_DIALOG('M'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 rhStrCamera[] = {
++    ASCII_TO_DIALOG('C'), ASCII_TO_DIALOG('A'), ASCII_TO_DIALOG('M'), ASCII_TO_DIALOG('E'), ASCII_TO_DIALOG('R'), ASCII_TO_DIALOG('A'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 rhStrAuto[] = {
++    ASCII_TO_DIALOG('A'), ASCII_TO_DIALOG('U'), ASCII_TO_DIALOG('T'), ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('M'), ASCII_TO_DIALOG('A'), ASCII_TO_DIALOG('T'), ASCII_TO_DIALOG('I'), ASCII_TO_DIALOG('C'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 rhStrOn[] = {
++    ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('N'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 rhStrOff[] = {
++    ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('F'), ASCII_TO_DIALOG('F'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 rhStrBowser[] = {
++    ASCII_TO_DIALOG('B'), ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('W'), ASCII_TO_DIALOG('S'), ASCII_TO_DIALOG('E'), ASCII_TO_DIALOG('R'), DIALOG_CHAR_SPACE, ASCII_TO_DIALOG('F'), ASCII_TO_DIALOG('I'), ASCII_TO_DIALOG('G'), ASCII_TO_DIALOG('H'), ASCII_TO_DIALOG('T'), ASCII_TO_DIALOG('S'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 rhStrCollision[] = {
++    ASCII_TO_DIALOG('C'), ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('L'), ASCII_TO_DIALOG('L'), ASCII_TO_DIALOG('I'), ASCII_TO_DIALOG('S'), ASCII_TO_DIALOG('I'), ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('N'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 rhStrSwitch[] = {
++    ASCII_TO_DIALOG('W'), ASCII_TO_DIALOG('A'), ASCII_TO_DIALOG('T'), ASCII_TO_DIALOG('E'), ASCII_TO_DIALOG('R'), DIALOG_CHAR_SPACE, ASCII_TO_DIALOG('L'), DIALOG_CHAR_SPACE, ASCII_TO_DIALOG('S'), ASCII_TO_DIALOG('W'), ASCII_TO_DIALOG('I'), ASCII_TO_DIALOG('T'), ASCII_TO_DIALOG('C'), ASCII_TO_DIALOG('H'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 rhStrDpad[] = {
++    ASCII_TO_DIALOG('D'), ASCII_TO_DIALOG('P'), ASCII_TO_DIALOG('A'), ASCII_TO_DIALOG('D'), DIALOG_CHAR_SPACE, ASCII_TO_DIALOG('C'), ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('N'), ASCII_TO_DIALOG('T'), ASCII_TO_DIALOG('R'), ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('L'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 rhStrFollow[] = {
++    ASCII_TO_DIALOG('F'), ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('L'), ASCII_TO_DIALOG('L'), ASCII_TO_DIALOG('O'), ASCII_TO_DIALOG('W'), ASCII_TO_DIALOG('I'), ASCII_TO_DIALOG('N'), ASCII_TO_DIALOG('G'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 rhStrInvert[] = {
++    ASCII_TO_DIALOG('I'), ASCII_TO_DIALOG('N'), ASCII_TO_DIALOG('V'), ASCII_TO_DIALOG('E'), ASCII_TO_DIALOG('R'), ASCII_TO_DIALOG('T'), DIALOG_CHAR_SPACE, ASCII_TO_DIALOG('X'), DIALOG_CHAR_TERMINATOR
++};
++static const u8 *rhChoices[] = { rhStrAuto, rhStrOn, rhStrOff };
++
++static struct Option optsRomhack[] = {
++    DEF_OPT_CHOICE( rhStrCamera, &configRomhackCamera, rhChoices ),
++    DEF_OPT_TOGGLE( rhStrBowser, &configRomhackBowser ),
++    DEF_OPT_TOGGLE( rhStrCollision, &configRomhackCollision ),
++    DEF_OPT_TOGGLE( rhStrSwitch, &configRomhackSwitchable ),
++    DEF_OPT_TOGGLE( rhStrDpad, &configRomhackDpad ),
++    DEF_OPT_TOGGLE( rhStrFollow, &configRomhackFollowing ),
++    DEF_OPT_TOGGLE( rhStrInvert, &configRomhackInvertX ),
++};
++static struct SubMenu menuRomhack = DEF_SUBMENU( rhStrTitle, optsRomhack );
++
+ static struct Option optsMain[] = {
+ #ifdef BETTERCAMERA
+     DEF_OPT_SUBMENU( menuStr[1], &menuCamera ),
+@@ -336,6 +382,7 @@ static struct Option optsMain[] = {
+     DEF_OPT_SUBMENU( menuStr[2], &menuControls ),
+     DEF_OPT_SUBMENU( menuStr[3], &menuVideo ),
+     DEF_OPT_SUBMENU( menuStr[4], &menuAudio ),
++    DEF_OPT_SUBMENU( rhStrTitle, &menuRomhack ),
+     DEF_OPT_BUTTON ( menuStr[5], optmenu_act_exit ),
+     // NOTE: always keep cheats the last option here because of the half-assed way I toggle them
+     DEF_OPT_SUBMENU( menuStr[6], &menuCheats )
+diff --git a/src/pc/configfile.c b/src/pc/configfile.c
+index 47c4329..037810f 100644
+--- a/src/pc/configfile.c
++++ b/src/pc/configfile.c
+@@ -91,6 +91,13 @@ bool         configCameraMouse   = false;
+ #endif
+ bool         configSkipIntro     = 0;
+ bool         configHUD           = true;
++unsigned int configRomhackCamera = 1;
++bool         configRomhackBowser = false;
++bool         configRomhackCollision = true;
++bool         configRomhackSwitchable = false;
++bool         configRomhackDpad = false;
++bool         configRomhackFollowing = true;
++bool         configRomhackInvertX = false;
+ #ifdef DISCORDRPC
+ bool         configDiscordRPC    = true;
+ #endif
+@@ -124,6 +131,13 @@ static const struct ConfigOption options[] = {
+     {.name = "key_stickright",       .type = CONFIG_TYPE_BIND, .uintValue = configKeyStickRight},
+     {.name = "stick_deadzone",       .type = CONFIG_TYPE_UINT, .uintValue = &configStickDeadzone},
+     {.name = "rumble_strength",      .type = CONFIG_TYPE_UINT, .uintValue = &configRumbleStrength},
++    {.name = "romhack_camera", .type = CONFIG_TYPE_UINT, .uintValue = &configRomhackCamera},
++    {.name = "romhack_bowser", .type = CONFIG_TYPE_BOOL, .boolValue = &configRomhackBowser},
++    {.name = "romhack_collision", .type = CONFIG_TYPE_BOOL, .boolValue = &configRomhackCollision},
++    {.name = "romhack_switchable", .type = CONFIG_TYPE_BOOL, .boolValue = &configRomhackSwitchable},
++    {.name = "romhack_dpad", .type = CONFIG_TYPE_BOOL, .boolValue = &configRomhackDpad},
++    {.name = "romhack_following", .type = CONFIG_TYPE_BOOL, .boolValue = &configRomhackFollowing},
++    {.name = "romhack_invertx", .type = CONFIG_TYPE_BOOL, .boolValue = &configRomhackInvertX},
+     #ifdef EXTERNAL_DATA
+     {.name = "precache",             .type = CONFIG_TYPE_BOOL, .boolValue = &configPrecacheRes},
+     #endif
+diff --git a/src/pc/configfile.h b/src/pc/configfile.h
+index c1a950c..ba69d3a 100644
+--- a/src/pc/configfile.h
++++ b/src/pc/configfile.h
+@@ -56,6 +56,13 @@ extern bool         configCameraMouse;
+ extern bool         configCameraAnalog;
+ #endif
+ extern bool         configHUD;
++extern unsigned int configRomhackCamera;
++extern bool         configRomhackBowser;
++extern bool         configRomhackCollision;
++extern bool         configRomhackSwitchable;
++extern bool         configRomhackDpad;
++extern bool         configRomhackFollowing;
++extern bool         configRomhackInvertX;
+ extern bool         configSkipIntro;
+ #ifdef DISCORDRPC
+ extern bool         configDiscordRPC;

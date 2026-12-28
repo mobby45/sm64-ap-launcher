@@ -1,4 +1,4 @@
-# SM64 Launcher
+# SM64 AP Launcher
 
 Windows launcher and builder for SM64 PC ports, focused on Archipelago sm64ex.
 
@@ -18,8 +18,8 @@ DynOS packs over. Delete old folders yourself when you no longer need them.
 
 ## Data
 
-Everything lives in `launcher\` next to the exe: `presets\*.ini`, `profiles\`, `settings.ini`,
-and `patches\` (drop `.patch` files there to get them in the patch list).
+`settings.ini` sits next to the exe. The rest is in `launcher\`: `presets\*.ini`, `profiles\`,
+`cache\` (safe to delete), and `patches\` (drop `.patch` files there to get them in the patch list).
 A preset with `patch_repo=<git URL>` gets a **Get online** button that downloads its patches.
 Add a preset by copying an `.ini` file or using New. AP passwords are encrypted for your Windows user,
 but the game receives them on its command line.
@@ -27,14 +27,14 @@ but the game receives them on its command line.
 ## Packs
 
 The Packs tab adds texture packs (`.zip`, `.7z`, folder), DynOS packs and single texture replacements
-(`.png` named like the original). Download entries live in `launcher\catalog\*.ini`.
+(`.png` named like the original). The download entries are the `catalog\*.ini` files built into the exe.
 
-`launcher\\requires.ini` lists patches that need another one, for example `item-hud-jp` needs
+`requires.ini` (built into the exe) lists patches that need another one, for example `item-hud-jp` needs
 `jp-font-on-us` on a US build.
 
 Put your own `launcher\\icon.ico` there to change the window and taskbar icon.
 
-The games offered by "+ Add a game" are the files in `launcher\\templates`; your own are in
+The games offered by "+ Add a game" are built into the exe (`presets\` in the source); your own are in
 `launcher\\presets`.
 
 ## Build from source

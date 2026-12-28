@@ -90,7 +90,7 @@ compile() {
   local exe
   for exe in "build/${L_REGION}_pc"/sm64*.exe; do
     [ -f "$L_ICON" ] || break
-    cp "$exe" "$exe.icon" && strip "$exe.icon" && python "$L_SETICON" "$L_ICON" "$(cygpath -w "$exe.icon")" \
+    cp "$exe" "$exe.icon" && strip "$exe.icon" && "$(cygpath -u "$L_SELF")" --seticon "$L_ICON" "$(cygpath -w "$exe.icon")" \
       && mv -f "$exe.icon" "$exe" || { rm -f "$exe.icon"; echo "Could not set the game icon."; }
   done
   set -f

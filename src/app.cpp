@@ -200,6 +200,22 @@ static wstring join(const std::vector<wstring>& v) {
     return s;
 }
 
+static wstring sizeText(const fs::path& p) {
+    std::error_code ec;
+    uintmax_t bytes = 0;
+    if (!fs::is_directory(p, ec)) bytes = fs::file_size(p, ec);
+    else
+        for (fs::recursive_directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec))
+            if (it->is_regular_file(ec)) bytes += it->file_size(ec);
+    return bytes >= 1 << 20 ? std::to_wstring(bytes >> 20) + L" MB" : std::to_wstring((bytes + 1023) >> 10) + L" KB";
+}
+
+// The file name without ".zip" and the zz_ / zzz_ prefix, which only sets the game's load order.
+static wstring shownName(wstring n) {
+    n = n.substr(0, n.find(L".zip"));
+    return n.rfind(L"zzz_", 0) == 0 ? n.substr(4) : n.rfind(L"zz_", 0) == 0 ? n.substr(3) : n;
+}
+
 static std::vector<wstring> packItems() {
     std::vector<wstring> out;
     fs::path exe = gameExe();
@@ -209,8 +225,8 @@ static std::vector<wstring> packItems() {
         wstring n = e.path().filename().wstring();
         bool on = e.path().extension() == L".zip", off = e.path().extension() == L".off";
         if ((!on && !off) || n.rfind(L"base", 0) == 0) continue;
-        out.push_back(L"{" + q(L"path", e.path().wstring()) + L"," + q(L"name", n.substr(0, n.find(L".zip"))) + L"," +
-                      b(L"on", on) + L"," + b(L"dynos", false) + L"}");
+        out.push_back(L"{" + q(L"path", e.path().wstring()) + L"," + q(L"name", shownName(n)) + L"," +
+                      b(L"on", on) + L"," + b(L"dynos", false) + L"," + q(L"size", sizeText(e.path())) + L"}");
     }
     // The game only reads dynos\packs: an unticked DynOS pack waits in dynos\off.
     for (bool on : {true, false}) {
@@ -218,7 +234,7 @@ static std::vector<wstring> packItems() {
         for (auto& e : fs::directory_iterator(exe.parent_path() / L"dynos" / (on ? L"packs" : L"off"), ec))
             if (e.is_directory(ec))
                 out.push_back(L"{" + q(L"path", e.path().wstring()) + L"," + q(L"name", e.path().filename().wstring()) + L"," +
-                              b(L"on", on) + L"," + b(L"dynos", true) + L"}");
+                              b(L"on", on) + L"," + b(L"dynos", true) + L"," + q(L"size", sizeText(e.path())) + L"}");
     }
     return out;
 }
@@ -765,9 +781,9 @@ static JobResult installPack(fs::path src, const fs::path& gameDir, const fs::pa
         if (ec) return {L"Copy failed: " + widen(ec.message()), L"bad"};
     }
     fs::create_directories(dest.parent_path(), ec);
-    fs::path tmp = work / L"pack.zip";
+    fs::path tmp = work / L"pack.zip";  // stored, not deflated: the pictures are already compressed
     postLater(logJson(L"Packing (large texture packs take a few minutes)...\n"));
-    if (run(systemExe(L"tar.exe") + L" -a -cf " + quoteArg(tmp.wstring()) + L" -C " + quoteArg(stage.wstring()) + L" gfx"))
+    if (run(systemExe(L"tar.exe") + L" --format=zip --options zip:compression=store -cf " + quoteArg(tmp.wstring()) + L" -C " + quoteArg(stage.wstring()) + L" gfx"))
         return {L"Could not create the texture zip.", L"bad"};
     fs::rename(tmp, dest, ec);
     if (ec) { ec.clear(); fs::copy_file(tmp, dest, ec); }
@@ -951,6 +967,12 @@ static void listTextures(const fs::path& pack) {
         bool edited = fs::exists(full, ec);
         auto now = zipEntries(pack), all = edited ? zipEntries(full) : now;
         if (all.empty()) return {L"Could not read the pack.", L"bad"};
+        // The pictures themselves, for the previews next to the names.
+        fs::path preview = dataDir / L"cache" / L"preview";
+        fs::remove_all(preview, ec);
+        fs::create_directories(preview, ec);
+        postLater(logJson(L"Preparing previews...\n"));
+        run(systemExe(L"tar.exe") + L" -xf " + quoteArg((edited ? full : pack).wstring()) + L" -C " + quoteArg(preview.wstring()));
         std::set<std::string> used(now.begin(), now.end());
         wstring items, off;
         for (auto& n : all) {
@@ -1330,6 +1352,14 @@ static void startWebView() {
                             HGLOBAL mem = res ? LoadResource(nullptr, res) : nullptr;
                             if (!mem) return E_FAIL;
                             std::string html((const char*)LockResource(mem), SizeofResource(nullptr, res));
+                            ComPtr<ICoreWebView2_3> web3;
+                            if (SUCCEEDED(web.As(&web3))) {  // texture previews
+                                fs::path preview = dataDir / L"cache" / L"preview";
+                                std::error_code ec;
+                                fs::create_directories(preview, ec);
+                                web3->SetVirtualHostNameToFolderMapping(L"tex.preview", preview.c_str(),
+                                                                        COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+                            }
                             web->NavigateToString(widen(html).c_str());
                             return S_OK;
                         }).Get());

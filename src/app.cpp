@@ -362,7 +362,7 @@ static void sendState() {
                   : wcscmp(k, L"password") ? prof[k] : protect(prof[k], false);
         fields.push_back(q(k, v));
     }
-    post(L"{\"type\":\"state\"," + q(L"current", current) + L"," + q(L"kind", p[L"kind"] == L"exe" ? L"exe" : L"source") + L"," +
+    post(L"{\"type\":\"state\"," + q(L"version", L"" L_VERSION) + L"," + q(L"current", current) + L"," + q(L"kind", p[L"kind"] == L"exe" ? L"exe" : L"source") + L"," +
          b(L"ap", p[L"ap"] == L"1") + L"," + b(L"adopted", p[L"adopted"] == L"1") + L"," + b(L"fast", fastStart()) + L"," + b(L"busy", busy) +
          L",\"templates\":[" + join(templates) + L"],\"presets\":[" + join(presets) + L"],\"profiles\":[" + join(profiles) + L"],\"patches\":[" + join(patches) +
          L"],\"packs\":[" + join(packItems()) + L"],\"catalog\":[" + join(catalog) + L"],\"fields\":{" + join(fields) + L"}}");
@@ -865,6 +865,53 @@ static void addPack(fs::path src, wstring url, const Ini& entry) {
     });
 }
 
+// ---------- updating the launcher ----------
+static bool restart = false;  // set by a finished update: start the new exe once the job is over
+static fs::path selfPath() {
+    wchar_t self[MAX_PATH * 4];
+    GetModuleFileNameW(nullptr, self, MAX_PATH * 4);
+    return self;
+}
+
+// Only ever takes the zip of this project's latest GitHub release; the page passes no address.
+static void selfUpdate() {
+    if (!ask(L"A new version of the launcher is available.\nDo you want to update now?")) return;
+    fs::path work = dataDir / L"cache" / L"update", self = selfPath();
+    startJob(L"Updating the launcher...", [work, self]() -> JobResult {
+        std::error_code ec;
+        fs::remove_all(work, ec);
+        fs::create_directories(work, ec);
+        std::wstring curl = systemExe(L"curl.exe") + L" -fL --no-progress-meter --proto =https ";
+        fs::path json = work / L"release.json", zip = work / L"update.zip", exe = work / L"SM64APLauncher.exe";
+        if (run(curl + L"-o " + quoteArg(json.wstring()) + L" https://api.github.com/repos/mobby45/sm64-ap-launcher/releases/latest"))
+            return {L"Could not reach GitHub.", L"bad"};
+        std::ifstream f(json, std::ios::binary);
+        wstring url = releaseAsset(std::string(std::istreambuf_iterator<char>(f), {}), L"-win64.zip");
+        f.close();
+        if (url.rfind(L"https://github.com/mobby45/sm64-ap-launcher/releases/download/", 0) != 0 ||
+            url.find_first_of(L" \"") != wstring::npos)
+            return {L"No download found in the latest release.", L"bad"};
+        if (run(curl + L"-o " + quoteArg(zip.wstring()) + L" " + quoteArg(url)) ||
+            run(systemExe(L"tar.exe") + L" -xf " + quoteArg(zip.wstring()) + L" -C " + quoteArg(work.wstring()) + L" SM64APLauncher.exe") ||
+            !fs::exists(exe, ec))
+            return {L"Download failed; see the log.", L"bad"};
+        // A running exe cannot be overwritten, but it can be renamed.
+        fs::path old = self.wstring() + L".old";
+        fs::remove(old, ec);
+        fs::rename(self, old, ec);
+        if (ec) return {L"Could not replace the launcher: " + widen(ec.message()), L"bad"};
+        fs::copy_file(exe, self, ec);
+        if (ec) {
+            std::error_code back;
+            fs::rename(old, self, back);
+            return {L"Could not replace the launcher: " + widen(ec.message()), L"bad"};
+        }
+        fs::remove_all(work, ec);
+        restart = true;
+        return {L"Updated. Restarting...", L"good"};
+    });
+}
+
 // ---------- sharing a preset ----------
 // What travels: the game to build and its patches. Never folders, launch options or connection details.
 static const wchar_t* SHARED_KEYS[] = {L"name", L"repo", L"branch", L"region", L"flags", L"patch_repo", L"patch_branch", L"ap"};
@@ -1110,6 +1157,7 @@ static void action(const wstring& message) {
     }
     if (a == L"play") { saveForm(); play(); return; }
     if (busy) return;
+    if (a == L"selfupdate") { selfUpdate(); return; }
     saveForm();
 
     if (a == L"select") { form.clear(); if (present(presetFile(id))) select(id); }
@@ -1381,6 +1429,11 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         jobObject = nullptr;
         sendState();
         status(r->text, r->level);
+        if (restart) {
+            restart = false;
+            fs::path self = selfPath();
+            if ((INT_PTR)ShellExecuteW(nullptr, L"open", self.c_str(), nullptr, appDir.c_str(), SW_SHOWNORMAL) > 32) DestroyWindow(h);
+        }
         return 0;
     }
     case WM_TIMER: {
@@ -1470,6 +1523,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int show) {
     appDir = fs::path(self).parent_path();
     dataDir = appDir / L"launcher";
     unpack();
+    // What an update left behind; the old launcher may still be closing.
+    std::thread([old = fs::path(wstring(self) + L".old")] {
+        std::error_code ec;
+        for (int i = 0; i < 20 && fs::exists(old, ec) && !fs::remove(old, ec); i++) Sleep(500);
+    }).detach();
 
     WNDCLASSW wc = {};
     wc.lpfnWndProc = proc;

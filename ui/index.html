@@ -80,6 +80,7 @@ footer{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}
 <aside>
   <h1>SM64 AP Launcher</h1>
   <div id="presets"></div>
+  <button id="update" class="primary" data-a="selfupdate" style="margin-bottom:8px" hidden></button>
   <button id="addbtn" style="margin-bottom:8px">Add a game</button>
   <div id="manage">
     <button data-a="duplicate">Duplicate</button><button data-a="export" data-kind="source">Export</button><button data-a="remove">Remove</button>
@@ -318,6 +319,7 @@ function drawTextures() {
 }
 function render(s) {
   if (state.current !== s.current) { $('texcard').hidden = true; tex = null; }
+  if (!state.version && s.version) checkUpdate(s.version);
   state = s;
   $('presets').replaceChildren(...s.presets.map(p => {
     const b = el('button', {className: 'preset' + (p.id === s.current ? ' on' : ''), disabled: s.busy},
@@ -449,6 +451,17 @@ $('logbtn').onclick = () => {
   l.hidden = !l.hidden;
   $('logbtn').textContent = l.hidden ? 'Show log' : 'Hide log';
 };
+// A newer release on GitHub shows the Update button. Offline or rate limited: no button.
+async function checkUpdate(current) {
+  try {
+    const tag = (await (await fetch('https://api.github.com/repos/mobby45/sm64-ap-launcher/releases/latest')).json()).tag_name;
+    const latest = tag.replace(/^v/, '');
+    if (latest.localeCompare(current, undefined, {numeric: true}) <= 0) return;
+    $('update').textContent = 'Update to ' + latest;
+    $('update').hidden = false;
+    if (!state.busy) send('selfupdate');  // asks; the button stays if the answer is no
+  } catch {}
+}
 send('ready');
 </script>
 </body>
